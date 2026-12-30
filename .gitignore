@@ -12,3 +12,4 @@ local.properties
 __pycache__/
 build-appimage-stream/
 app/src/main/jniLibs/
+bringup.log

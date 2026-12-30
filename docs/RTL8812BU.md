@@ -6,7 +6,7 @@ Tested up to 27 December 2026 by timaa66 with one TP-Link Archer T4U v3 (`2357:0
 
 ## Linux PC
 
-The same receiver also builds for a Linux PC: the window and `live` use it when an RTL8812BU is plugged in and no RTL8812EU. **It has not received a picture there yet**, only the building and the choice of the adapter were tested. The table below is about Android.
+The same receiver also builds for a Linux PC: the window and `live` use it when an RTL8812BU is plugged in and no RTL8812EU. **It has not received a picture there yet**, only the building and the choice of the adapter were tested; next steps in [RTL8812BU-LINUX-BRINGUP.md](RTL8812BU-LINUX-BRINGUP.md). The table below is about Android.
 
 ## State
 
