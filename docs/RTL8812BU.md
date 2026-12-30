@@ -4,6 +4,10 @@ Tested up to 27 December 2026 by timaa66 with one TP-Link Archer T4U v3 (`2357:0
 
 **Experimental. For tests on the ground with the props off, not for flying.** It transmits near 5870 MHz, 40 MHz wide. Check that you may, use only your own VTX, with its antenna and a fan.
 
+## Linux PC
+
+The same receiver also builds for a Linux PC: the window and `live` use it when an RTL8812BU is plugged in and no RTL8812EU. **It has not received a picture there yet**, only the building and the choice of the adapter were tested. The table below is about Android.
+
 ## State
 
 | | |
@@ -55,6 +59,25 @@ ANDROID_HOME=... bash native/t4u/build.sh
 ```
 
 Then build the app as usual. Without these steps it builds too, but says that it has no support for this adapter. The app in our releases includes it since receiver 0.6.0.
+
+### Linux PC
+
+```
+git submodule update --init
+bash native/t4u/get_radio.sh       # without binutils-mipsel-linux-gnu (Fedora has none) podman or docker does that part
+bash native/t4u/build-linux.sh     # native/t4u/build/linux/libt4u.so
+cmake -S pc -B build-pc && cmake --build build-pc -j
+```
+
+The adapters it knows: `0bda:b812` (most without a brand of their own) and TP-Link `2357:0115`, `0116`, `012d`, `0138`. The window's "Allow use of the adapter" adds the rule that lets you use them without root; plug the adapter in again after that. The kernel's own driver (`rtw88_8822bu`) is moved aside while the receiver runs. If the adapter stays "busy": `sudo modprobe -r rtw88_8822bu`.
+
+```
+build-pc/live -L app/src/main/assets /dev/null         # sends nothing: the IDs of your linked goggles and VTX
+build-pc/live -g GOGGLES_ID -v VTX_ID app/src/main/assets - | mpv --profile=low-latency --demuxer=lavf --demuxer-lavf-format=hevc -
+build-pc/avatar-openrx-gui --assets app/src/main/assets
+```
+
+`-B` chooses the RTL8812BU when an RTL8812EU is plugged in, too. The AppImage does not include this receiver yet.
 
 ## Use
 

@@ -138,7 +138,7 @@ Done by timaa66 for Android, experimental: 5878 MHz, 720p, one TP-Link Archer T4
 - sending in step with receiving is a small program inside the adapter's own firmware (`native/t4u/radio/changes.patch`), the counterpart of `framelocktx8822c.S` for the 8822B chip
 - the capture format differs: antenna B is in other bits (I 24-35, Q 36-47)
 
-Not done: Linux, binding, VTX commands, other channels.
+It also builds for a Linux PC (`native/t4u/build-linux.sh`), not tested on the air there yet. Not done: binding, VTX commands, other channels.
 
 ## 9. The other direction: sending to the goggles
 

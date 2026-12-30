@@ -21,6 +21,10 @@
 #include "osd.h"
 #include "txlab.h"
 #include "usbmode.h"
+#ifndef __ANDROID__
+#include <libusb.h>
+#include "session.h"
+#endif
 namespace {
 int64_t nowms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::string hex8(uint32_t v) { char b[9]; std::snprintf(b, sizeof b, "%08x", v); return b; }
@@ -44,6 +48,27 @@ struct Run {
   void supervise() { for (std::unique_lock l(m);;) { cv.wait(l, [&] { return end || wanted; }); if (end) return; wanted = false; l.unlock(); { std::lock_guard q(labm); lab.reset(); } l.lock(); if (cv.wait_for(l, std::chrono::milliseconds(700), [&] { return end; })) return; l.unlock(); say("starting the adapter again"); { std::lock_guard q(labm); lab = std::make_unique<TxLab>(opts, up); if (more) lab->ask(3); } l.lock(); } }
   ~Run() { { std::lock_guard l(m); end = true; } cv.notify_all(); if (again.joinable()) again.join(); lab.reset(); }
   void say(const std::string &s) { keep(s); if (out.log) out.log(s.c_str()); }
+  // Makes the radio, unless we are to end. False: we are.
+  bool make() { { std::lock_guard l(m); if (end) return false; } std::lock_guard q(labm); lab = std::make_unique<TxLab>(opts, up); if (more) lab->ask(3); return true; }
+#ifndef __ANDROID__
+  // On a PC there is no app that finds the adapter, asks for it and waits while it changes to USB 3: all that is done here, before the radio starts.
+  struct Found { int bus = -1, access = 0; std::string port; bool fast = false; };   // access: libusb's answer to opening it
+  static Found find() {
+    Found f; libusb_context *c = nullptr; if (libusb_init(&c)) return f; libusb_device **l = nullptr; const ssize_t n = libusb_get_device_list(c, &l);
+    for (ssize_t i = 0; i < n; i++) { libusb_device_descriptor d{}; if (libusb_get_device_descriptor(l[i], &d) || wsdr::realtek_pid(d.idVendor, d.idProduct) != wsdr::kPid8812bu) continue;
+      f.bus = libusb_get_bus_number(l[i]); f.fast = libusb_get_device_speed(l[i]) >= LIBUSB_SPEED_SUPER; uint8_t p[8]; const int k = libusb_get_port_numbers(l[i], p, sizeof p); for (int j = 0; j < k; j++) f.port += (j ? "." : "") + std::to_string(p[j]);
+      libusb_device_handle *h = nullptr; f.access = libusb_open(l[i], &h); if (h) libusb_close(h); break; }
+    if (n >= 0) libusb_free_device_list(l, 1); libusb_exit(c); return f; }
+  std::string usb3() {   // empty: ready
+    static const char *const kDenied = "this user may not use the adapter yet (udev rule missing)";
+    Found f = find(); if (f.bus < 0) return "no RTL8812BU adapter found"; if (f.access == LIBUSB_ERROR_ACCESS) return kDenied; if (f.fast) return {};
+    std::string d; const auto u = wsdr::request_usb3(wsdr::kPid8812bu, f.bus, f.port, &d); say(std::string("USB 3: ") + wsdr::usb3_switch_name(u) + (d.empty() ? "" : ", " + d));
+    // 8 s: it comes back after 1 to 3; the kernel's own driver may take it first, and udev has to give the permission again [G].
+    if (u == wsdr::Usb3Switch::Requested) for (const int64_t t = nowms(); nowms() - t < 8000;) { { std::unique_lock l(m); if (cv.wait_for(l, std::chrono::milliseconds(300), [&] { return end; })) return "stopped"; } if (nowms() - t < 1000) continue; f = find(); if (f.bus >= 0 && f.fast && !f.access) return {}; }
+    if (f.bus >= 0 && f.fast) return f.access == LIBUSB_ERROR_ACCESS ? kDenied : "the adapter could not be opened after the change to USB 3. Start again";
+    return "the adapter is on USB 2. Unplug it, and plug it into a USB 3 port, without a USB 2 cable or hub in between"; }
+  void begin() { if (const std::string e = usb3(); !e.empty()) { say(e); std::lock_guard l(m); if (!end) { state = "error"; error = e; } return; } if (make()) supervise(); }
+#endif
   void json(const std::string &j) {
     const std::string ev = val(j, "ev"); std::string line = j;
     { std::lock_guard l(m);
@@ -96,7 +121,11 @@ int t4u_start(int fd, int channel, uint32_t goggles, uint32_t vtx, int listen, t
 #ifdef T4U_SIM   // tests on a PC without an adapter
   extern void sim_send(int, const uint8_t *, size_t); u.send = sim_send;
 #endif
-  { std::lock_guard s(sm); g = std::move(r); } p->opts = o; p->up = u; p->lab = std::make_unique<TxLab>(o, u); if (more) p->lab->ask(3); p->again = std::thread([p] { p->supervise(); }); return 1;
+  { std::lock_guard s(sm); g = std::move(r); } p->opts = o; p->up = u;
+#ifndef __ANDROID__
+  if (fd < 0) { p->again = std::thread([p] { p->begin(); }); return 1; }
+#endif
+  p->lab = std::make_unique<TxLab>(o, u); if (more) p->lab->ask(3); p->again = std::thread([p] { p->supervise(); }); return 1;
 }
 void t4u_stop(void) { std::lock_guard l(gm); if (g) { { std::lock_guard k(g->m); g->end = true; } g->cv.notify_all(); if (g->again.joinable()) g->again.join(); if (g->lab) if (auto w = g->lab->weak(); !w.empty()) lastweak = std::move(w); g->lab.reset(); std::lock_guard k(g->m); g->state = "stopped"; } }
 int t4u_active(void) { std::lock_guard s(sm); return g != nullptr; }

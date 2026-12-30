@@ -13,7 +13,7 @@ QWidget#bar { background: #161c1e; } QToolTip { color: #dfe6e8; background: #161
 
 class Window : public QMainWindow {
   Settings set_; QSettings own_{QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/avatar-openrx/window.ini", QSettings::IniFormat};   // own_: only the window's
-  QComboBox *font_; QCheckBox *debug_; QString assets_, status_; Recorder rec_; std::unique_ptr<avrx::Engine> eng_; std::thread closing_; bool busy_ = false, quit_ = false, bind_ = false, hear_ = false, radio_ = false, ready_ = false; int osdv_ = -1; QString note_, vtx_;
+  QComboBox *font_; QCheckBox *debug_; QString assets_, status_; Recorder rec_; std::unique_ptr<avrx::Receiver> eng_; avrx::Adapters usb_now_ = avrx::Adapters::find(); std::thread closing_; bool busy_ = false, quit_ = false, bind_ = false, hear_ = false, radio_ = false, ready_ = false; int osdv_ = -1; QString note_, vtx_;
   VideoView *view_; QWidget *side_, *bar_; QPushButton *go_, *hearb_, *bindb_, *recb_, *full_; QComboBox *chan_; QCheckBox *more_, *second_, *auto_, *osd_; QSlider *power_; QLabel *powerl_, *vtxl_, *usb_, *answer_, *left_, *right_, *recl_; QPushButton *allow_; QLineEdit *gog_, *vid_; QTabWidget *tabs_; QWidget *vtxpage_;
   QString later_; QTimer tick_, osdt_; std::vector<std::pair<QString, QString>> todo_;          // settings waiting to be sent: name, value
   struct Label { QString cmd, title; std::vector<std::pair<QString, QString>> v; }; std::vector<Label> labels_;
@@ -33,10 +33,10 @@ public:
   VideoView *view() { return view_; } QString lastStatus() const { return status_; }
 
   void start(bool bind, bool hear = false) {                                     // hear: only listens, for the IDs of the user's goggles and VTX
-    if (eng_ || busy_) return; const Usb u = adapters(); if (!u.first) { note_ = "No RTL8812EU adapter found. Plug it in, then press Start."; return refresh(); } if (!u.allowed) { note_ = "This user may not use the adapter yet. Press “Allow use of the adapter”."; return refresh(); }
+    if (eng_ || busy_) return; usb_now_ = avrx::Adapters::find(); const auto &u = usb_now_; const bool bu = u.use_bu(); if (!u.any()) { note_ = "No RTL8812EU or RTL8812BU adapter found. Plug it in, then press Start."; return refresh(); } if (!u.allowed()) { note_ = "This user may not use the adapter yet. Press “Allow use of the adapter”."; return refresh(); }
     if (!bind && !hear && set_.vtx.isEmpty()) { note_ = "Press “Use my goggles' ID” or “Bind a VTX” first."; return refresh(); }
-    make(); avrx::RadioTarget t; t.channel_mhz = set_.channel; t.goggles = set_.goggles.toUInt(nullptr, 16); if (!bind && !hear) t.vtx = set_.vtx.toUInt(nullptr, 16); t.bind = bind; t.listen = hear; t.second = set_.second && !bind && !hear; bind_ = bind; hear_ = hear; radio_ = true; vtx_ = set_.vtx;
-    eng_->power(set_.power); eng_->quality(set_.more); if (!eng_->start_radio(-1, t)) return fail(); if (set_.record && !bind && !hear) record(); refresh();
+    make(); avrx::RadioTarget t; t.channel_mhz = channel(); t.goggles = set_.goggles.toUInt(nullptr, 16); if (!bind && !hear) t.vtx = set_.vtx.toUInt(nullptr, 16); t.bind = bind; t.listen = hear; t.second = set_.second && !bind && !hear && !bu; bind_ = bind; hear_ = hear; radio_ = true; vtx_ = set_.vtx;
+    eng_->power(set_.power); eng_->quality(set_.more); if (!eng_->start_radio(-1, t, bu)) return fail(); if (set_.record && !bind && !hear) record(); refresh();
   }
   void replay(const QString &file, bool loop) { make(); radio_ = bind_ = hear_ = false; if (!eng_->start_replay(QFile::encodeName(file).toStdString(), loop)) return fail(); refresh(); }
   void stop(const QString &why = {}) {                                           // the engine needs up to a few seconds: not in the window's thread
@@ -53,8 +53,10 @@ private:
   void make() {
     if (closing_.joinable()) closing_.join(); note_.clear(); status_.clear(); osdv_ = -1; ready_ = begun_ = false; view_->wipe(); const std::string a = QFile::encodeName(assets_).toStdString();
     // 4: threads of the decoder [G].
-    eng_ = std::make_unique<avrx::Engine>(avrx::EngineConfig{a + "/tables.bin", a + "/beacons.bin", a + "/commands.bin", 4}, avrx::EngineOut{[this](const uint8_t *d, size_t n, bool k, bool c) { rec_.put(d, n, k, c); view_->dec.put(d, n, k, c); }, [](const std::string &s) { std::fprintf(stderr, "%s\n", s.c_str()); }});
+    eng_ = std::make_unique<avrx::Receiver>(avrx::EngineConfig{a + "/tables.bin", a + "/beacons.bin", a + "/commands.bin", 4}, avrx::EngineOut{[this](const uint8_t *d, size_t n, bool k, bool c) { rec_.put(d, n, k, c); view_->dec.put(d, n, k, c); }, [](const std::string &s) { std::fprintf(stderr, "%s\n", s.c_str()); }});
   }
+  // The RTL8812BU works on one channel only. The chosen one stays stored for the other adapter.
+  int channel() const { return usb_now_.use_bu() ? avrx::kBuChannel : set_.channel; }
   void fail() { note_ = json()["error"].toString("The receiver did not start."); eng_.reset(); view_->wipe(); refresh(); }
   void done() { if (closing_.joinable()) closing_.join(); status_ = QString::fromStdString(eng_->status()); eng_.reset(); busy_ = bind_ = hear_ = false; view_->wipe(); if (quit_) { close(); return; } refresh(); }
   QJsonObject json() { status_ = QString::fromStdString(eng_->status()); return QJsonDocument::fromJson(status_.toUtf8()).object(); }

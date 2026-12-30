@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // The desktop window: picture, OSD, recording, binding and the VTX's settings. The receiver itself is native/avatar/engine.h, as in the phone app.
 // avatar-openrx-gui [--assets DIR] [--replay CAPTURE [--loop]] [--start | --ids] [--tab N] [--set NAME:VALUE] [--shot FILE.png SECONDS]     (--set: a VTX setting, sent once linked; --shot: saves the window as a picture, then quits; for tests)
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -31,7 +32,7 @@
 #include <QVBoxLayout>
 #include <clocale>
 #include <unistd.h>
-#include "engine.h"
+#include "any_receiver.h"
 #include "mkv.h"
 #include "font.h"
 #include "video.h"
@@ -64,16 +65,6 @@ public:
   bool on() { std::lock_guard l(m_); return on_; } bool bad() { std::lock_guard l(m_); return bad_; } int files() { std::lock_guard l(m_); return files_; }
   int seconds() const { const int64_t t = t0_; return t ? int((now() - t) / 1000) : 0; } QString base() { std::lock_guard l(m_); return base_; }
 };
-
-// a81a = RTL8812EU, c812 = RTL8812CU, c82c = RTL8822CU. uaccess: whoever sits at the computer, not everybody.
-static const char *kRule = "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0bda\", ATTR{idProduct}==\"a81a|c812|c82c\", TAG+=\"uaccess\"";
-struct Usb { int first = 0, second = 0; bool allowed = true; };                 // adapters plugged in; allowed: we may open them
-static Usb adapters() {
-  Usb u; const QDir d("/sys/bus/usb/devices"); auto rd = [&](const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString(); };
-  for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) { const QString p = d.filePath(e) + "/"; if (rd(p + "idVendor") != "0bda") continue; const QString i = rd(p + "idProduct"); const bool a = i == "a81a", b = i == "c812" || i == "c82c"; if (!a && !b) continue;
-    (u.first && a ? u.second : a ? u.first : u.second)++; const QString n = QString("/dev/bus/usb/%1/%2").arg(rd(p + "busnum").toInt(), 3, 10, QChar('0')).arg(rd(p + "devnum").toInt(), 3, 10, QChar('0')); if (a && ::access(n.toLatin1(), W_OK)) u.allowed = false; }
-  return u;
-}
 
 #include "window.h"
 

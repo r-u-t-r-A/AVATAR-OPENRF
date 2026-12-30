@@ -22,7 +22,7 @@
   }
   void noWheel(QWidget *w) { for (auto *c : w->findChildren<QComboBox *>()) c->installEventFilter(this); for (auto *c : w->findChildren<QSlider *>()) c->installEventFilter(this); }
   QWidget *bar() { auto *w = new QWidget; w->setObjectName("bar"); auto *h = new QHBoxLayout(w); h->setContentsMargins(14, 7, 14, 7); left_ = new QLabel; right_ = new QLabel; right_->setObjectName("soft"); h->addWidget(left_); h->addStretch(1); h->addWidget(right_); return w; }
-  void powerText() { powerl_->setText(set_.power ? QString("Adapter power: %1 dB above the lowest").arg(set_.power * 0.25, 0, 'f', 1) : "Adapter power: lowest"); }
+  void powerText() { powerl_->setText((set_.power ? QString("Adapter power: %1 dB above the lowest").arg(set_.power * 0.25, 0, 'f', 1) : "Adapter power: lowest") + (usb_now_.use_bu() && eng_ ? ", from the next start" : "")); }
 
   using V = std::vector<std::pair<QString, QString>>;
   static V names(std::initializer_list<const char *> n) { V v; int i = 0; for (auto *s : n) v.emplace_back(QString::number(i++), s); return v; }

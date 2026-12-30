@@ -14,13 +14,18 @@ save() { printf '%s\n' "CHANNEL=$CHANNEL" "VTX=$VTX" "GOGGLES=$GOGGLES" "POWER=$
 if [ "$1" = live ]; then shift; exec "$L" "$@"; fi
 G=$(dirname "$L")/gui
 if [ "$1" = gui ] || { [ $# = 0 ] && [ ! -t 0 ]; }; then [ "$1" = gui ] && shift; exec "$G" "$@"; fi   # double click: the window. In a terminal: the menu below.
-adapter() { for d in /sys/bus/usb/devices/*; do [ "$(cat "$d/idVendor" 2>/dev/null)$(cat "$d/idProduct" 2>/dev/null)" = 0bdaa81a ] && printf '/dev/bus/usb/%03d/%03d\n' "$(cat "$d/busnum")" "$(cat "$d/devnum")" && return; done; return 1; }
+# The RTL8812EU goes first, then an RTL8812BU: the same order and the same IDs as in pc/any_receiver.h.
+find_id() { local d i; for d in /sys/bus/usb/devices/*; do i=$(cat "$d/idVendor" 2>/dev/null)$(cat "$d/idProduct" 2>/dev/null); [[ $i =~ ^($1)$ ]] && printf '/dev/bus/usb/%03d/%03d\n' "$(cat "$d/busnum")" "$(cat "$d/devnum")" && return; done; return 1; }
+BU='0bdab812|23570115|23570116|2357012d|23570138'
+adapter() { find_id 0bdaa81a || find_id "$BU"; }
+is_bu() { ! find_id 0bdaa81a >/dev/null && find_id "$BU" >/dev/null; }
 permission() {
-  echo "This adds /etc/udev/rules.d/60-avatar-openrx.rules, so that logged-in users may use the RTL8812EU (and an RTL8812CU or RTL8822CU as second adapter) without root."; read -rp "Go on? [y/N] " a; [[ $a = [yY] ]] || return 1
-  r='SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="a81a|c812|c82c", TAG+="uaccess"'; s="printf '%s\n' '$r' > /etc/udev/rules.d/60-avatar-openrx.rules && udevadm control --reload"
+  echo "This adds /etc/udev/rules.d/60-avatar-openrx.rules, so that logged-in users may use the RTL8812EU or RTL8812BU (and an RTL8812CU or RTL8822CU as second adapter) without root."; read -rp "Go on? [y/N] " a; [[ $a = [yY] ]] || return 1
+  r='SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="a81a|c812|c82c|b812", TAG+="uaccess"'; r2='SUBSYSTEM=="usb", ATTR{idVendor}=="2357", ATTR{idProduct}=="0115|0116|012d|0138", TAG+="uaccess"'; s="printf '%s\n' '$r' '$r2' > /etc/udev/rules.d/60-avatar-openrx.rules && udevadm control --reload"
   if command -v pkexec >/dev/null; then pkexec sh -c "$s"; else sudo sh -c "$s"; fi && echo "Done. Unplug the adapter and plug it in again."
 }
-ready() { local d; d=$(adapter) || { echo "No RTL8812EU adapter found (USB ID 0bda:a81a)."; return 1; }; [ -w "$d" ] || { echo "No permission to use the adapter ($d)."; permission; return 1; }; }
+ready() { local d; d=$(adapter) || { echo "No RTL8812EU (USB ID 0bda:a81a) or RTL8812BU adapter found."; return 1; }; [ -w "$d" ] || { echo "No permission to use the adapter ($d)."; permission; return 1; }
+  if is_bu; then CHANNEL=5878 SECOND=0; echo "RTL8812BU: experimental, 5878 MHz only, no binding and no VTX settings yet."; fi; }
 O=(); opts() { O=(-q -c "$CHANNEL" -g "$GOGGLES" -p "$POWER"); [ "$MORE" = 1 ] && O+=(-m); }
 player() {   # the player must see the system's own libraries
   if command -v mpv >/dev/null; then mpv --no-config --msg-level=all=error --title="Avatar VTX" --profile=low-latency --untimed --no-cache --vd-lavc-threads=1 --vd-lavc-o=flags=+output_corrupt --demuxer=lavf --demuxer-lavf-format=hevc --demuxer-lavf-probesize=32768 -

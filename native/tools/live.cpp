@@ -11,6 +11,7 @@
 //   -t s     stop after s seconds (default: until Ctrl-C, or until the player closes)
 //   -x CMD   send this command once there is telemetry, e.g. 4:5      -i   take commands from the keyboard, one per line; also more and less (video data)
 //   -r NAME  record: NAME.mkv, and NAME-2.mkv and so on when the picture size changes
+//   -B       the adapter is an RTL8812BU (default: found by itself, but not with -d; an RTL8812EU goes first). 5878 MHz only, no -b, -2, -x, -M
 //   -2       use a second adapter as well, which only listens (its WiFi is gone meanwhile)
 //   -d DEV   /dev/bus/usb/BBB/DDD, opened as Android does it (default: search the USB bus)      -q   status only when something changes
 // COUNT=file: adds the packets sent to the number in that file, as avlive does.
@@ -30,7 +31,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
-#include "engine.h"
+#include "any_receiver.h"
 #include "mkv.h"
 static std::atomic<bool> g_stop{false};
 static std::string field(const std::string &s, const std::string &k) { size_t a = s.find("\"" + k + "\":"); if (a == std::string::npos) return {}; a += k.size() + 3; const bool q = s[a] == '"'; a += q; return s.substr(a, s.find_first_of(q ? "\"" : ",}", a) - a); }
@@ -57,18 +58,20 @@ struct Out {
   }
 };
 int main(int c, char **v) {
-  std::string rec; avrx::RadioTarget t; int secs = 0; std::vector<int> steps; std::vector<std::array<int, 3>> asks; size_t an = 0; int asince = 0; bool more = false; size_t step = 0; int since = 0; std::string cmd, dev; bool keys = false, quiet = false;
-  for (int o; (o = getopt(c, v, "c:v:g:bS:s:t:x:id:qlp:mM:r:2LG")) != -1;) switch (o) {
-    case 'c': t.channel_mhz = std::atoi(optarg); break; case 'v': { char *e = nullptr; t.vtx = uint32_t(std::strtoul(optarg, &e, 16)); if (*e || e - optarg != 8) { std::fprintf(stderr, "a VTX ID has 8 hex digits\n"); return 2; } } break; case 'b': t.bind = true; break; case 'L': t.listen = true; break; case 'G': t.guard = false; break; case 'S': t.bind = true; t.bind_until = *optarg; if (*optarg < 'a' || *optarg > 'e' || optarg[1]) { std::fprintf(stderr, "-S a, b, c or d\n"); return 2; } break; case 's': t.own_search = *optarg != '0'; break; case 't': secs = std::atoi(optarg); break; case 'x': cmd = optarg; break; case 'i': keys = true; break; case '2': t.second = true; break; case 'd': dev = optarg; break; case 'q': quiet = true; break;
+  std::string rec; avrx::RadioTarget t; int secs = 0; std::vector<int> steps; std::vector<std::array<int, 3>> asks; size_t an = 0; int asince = 0; bool more = false; size_t step = 0; int since = 0; std::string cmd, dev; bool keys = false, quiet = false, bu = false, chosen = false;
+  for (int o; (o = getopt(c, v, "c:v:g:bS:s:t:x:id:qlp:mM:r:2LGB")) != -1;) switch (o) {
+    case 'c': t.channel_mhz = std::atoi(optarg); chosen = true; break; case 'B': bu = true; break; case 'v': { char *e = nullptr; t.vtx = uint32_t(std::strtoul(optarg, &e, 16)); if (*e || e - optarg != 8) { std::fprintf(stderr, "a VTX ID has 8 hex digits\n"); return 2; } } break; case 'b': t.bind = true; break; case 'L': t.listen = true; break; case 'G': t.guard = false; break; case 'S': t.bind = true; t.bind_until = *optarg; if (*optarg < 'a' || *optarg > 'e' || optarg[1]) { std::fprintf(stderr, "-S a, b, c or d\n"); return 2; } break; case 's': t.own_search = *optarg != '0'; break; case 't': secs = std::atoi(optarg); break; case 'x': cmd = optarg; break; case 'i': keys = true; break; case '2': t.second = true; break; case 'd': dev = optarg; break; case 'q': quiet = true; break;
     case 'p': for (char *a = std::strtok(optarg, ","); a; a = std::strtok(nullptr, ",")) steps.push_back(std::atoi(a)); break; case 'm': more = true; break; case 'r': rec = optarg; break; case 'M': for (char *a = std::strtok(optarg, ","); a; a = std::strtok(nullptr, ",")) { int x = 0, y = 0, z = 4; std::sscanf(a, "%d:%d:%d", &x, &y, &z); asks.push_back({x, y, z}); } break;
     case 'g': { char *e = nullptr; t.goggles = uint32_t(std::strtoul(optarg, &e, 16)); if (*e || e - optarg != 8 ) { std::fprintf(stderr, "a goggles ID has 8 hex digits\n"); return 2; } } break;
     case 'l': for (auto &p : avrx::channels()) std::printf("%d  WiFi centre %d, beacon %+.1f, video %+.0f MHz%s\n", p.channel_mhz, p.wifi_centre_mhz, p.beacon_off_hz / 1e6, p.video_off_hz / 1e6, p.extra ? "  (extra: check the local rules)" : ""); return 0;
     default: std::fprintf(stderr, "live [-c MHz] [-v ID] [-g ID] [-b] [-S step] [-s 0|1] [-t seconds] [-x command] [-i] [-d device] [-q] [-l] assets-folder out.hevc|fifo|-\n"); return 2; }
   if (c - optind != 2) { std::fprintf(stderr, "live [-c MHz] [-v ID] [-g ID] [-b] [-S step] [-s 0|1] [-t seconds] [-x command] [-i] [-d device] [-q] [-l] assets-folder out.hevc|fifo|-\n"); return 2; }
+  if (!bu && dev.empty()) bu = avrx::Adapters::find().use_bu(); if (bu && !chosen) t.channel_mhz = avrx::kBuChannel;
+  if (bu && (!asks.empty() || !cmd.empty() || steps.size() > 1)) { std::fprintf(stderr, "-M, -x and a list for -p do not work with the RTL8812BU yet\n"); return 2; }
   const std::string a = v[optind]; Out o; o.rec = rec; o.path = v[optind + 1]; int fd = -1; if (!dev.empty() && (fd = open(dev.c_str(), O_RDWR)) < 0) { std::perror("adapter"); return 1; }
   std::signal(SIGINT, [](int) { g_stop = true; }); std::signal(SIGTERM, [](int) { g_stop = true; }); std::signal(SIGHUP, [](int) { g_stop = true; }); std::signal(SIGPIPE, SIG_IGN); std::atomic<int> n{0}; FILE *say = stderr;
-  int code = 0; { avrx::Engine e({a + "/tables.bin", a + "/beacons.bin", a + "/commands.bin", 4}, {[&](const uint8_t *d, size_t l, bool key, bool conf) { o.record(d, l, key, conf); o.put(d, l, key, conf); n += !conf; }, [&](const std::string &s) { std::fprintf(say, "LOG %s\n", s.c_str()); }});
-    e.quality(more); if (!e.start_radio(fd, t)) { std::fprintf(stderr, "%s\n", field(e.status(), "error").c_str()); return 1; } o.t = std::thread([&] { o.run(); });
+  int code = 0; { avrx::Receiver e({a + "/tables.bin", a + "/beacons.bin", a + "/commands.bin", 4}, {[&](const uint8_t *d, size_t l, bool key, bool conf) { o.record(d, l, key, conf); o.put(d, l, key, conf); n += !conf; }, [&](const std::string &s) { std::fprintf(say, "LOG %s\n", s.c_str()); }});
+    e.quality(more); if (bu && !steps.empty()) e.power(steps[0]); if (!e.start_radio(fd, t, bu)) { std::fprintf(stderr, "%s\n", field(e.status(), "error").c_str()); return 1; } o.t = std::thread([&] { o.run(); });
     std::string s, was, cs; bool bound = false; const auto t0 = std::chrono::steady_clock::now();
     for (int k = 0; !g_stop && (secs <= 0 || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(secs)); k++) {
       // 100 ms: keyboard; every tenth time (1 s) the status.

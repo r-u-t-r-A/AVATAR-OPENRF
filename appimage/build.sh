@@ -11,8 +11,9 @@ ENV PKG_CONFIG_PATH=/opt/ff/lib/pkgconfig
 D
 U=(-u "$(id -u):$(id -g)"); docker info -f "{{.SecurityOptions}}" | grep -q rootless && U=()          # rootless: root inside is you outside
 # x86-64-v3 (AVX2, about 2013 and later): the decoder is too slow without it [G: not measured].
+# T4U_LIB=/none: without the RTL8812BU for now. A libt4u.so built on this PC would fit only processors and systems like it.
 docker run --rm "${U[@]}" -v "$R:/src:ro" -v "$O:/out" avatar-openrx-build sh -ec '
-  cmake -S /src/pc -B /out/b -DARCH=x86-64-v3 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" >/dev/null && cmake --build /out/b -j 6 --target live avatar-openrx-gui
+  cmake -S /src/pc -B /out/b -DARCH=x86-64-v3 -DT4U_LIB=/none -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" >/dev/null && cmake --build /out/b -j 6 --target live avatar-openrx-gui
   d=/out/AppDir; rm -rf $d; mkdir -p $d/usr/bin $d/usr/lib $d/usr/plugins $d/usr/share/avatar-openrx/osd $d/usr/share/doc/avatar-openrx; q=/usr/lib/x86_64-linux-gnu/qt6/plugins
   cp /out/b/live $d/usr/bin/live.bin; cp /out/b/avatar-openrx-gui $d/usr/bin/gui.bin; strip $d/usr/bin/*.bin; cp /opt/ff/COPYING.LGPLv2.1 $d/usr/share/doc/avatar-openrx/ffmpeg-LGPLv2.1
   for p in platforms/libqxcb.so platforms/libqwayland-egl.so platforms/libqwayland-generic.so xcbglintegrations wayland-shell-integration wayland-graphics-integration-client wayland-decoration-client platforminputcontexts; do mkdir -p $d/usr/plugins/$(dirname $p); cp -r $q/$p $d/usr/plugins/$(dirname $p)/; done
